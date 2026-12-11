@@ -128,6 +128,22 @@ MITM 중간 인증서(aprism-ops `onprem/certs/<site>/`)는 미리 만든 Secret
 `mitmCA.existingSecret`으로 지정하거나, 설치할 때 파일로 넘깁니다:
 `--set-file mitmCA.cert=intermediate.pem --set-file mitmCA.key=intermediate.key`.
 
+agent-server가 upstream(LLM 서비스)을 검증하는 신뢰 CA는 이미지의 시스템
+루트에 `charts/aprism/files/rootca/`를 더한 것입니다. 이 디렉터리에는
+aprism `agent-server/rootca/` 중 공인 루트·중간 인증서만 있습니다. 고객사
+망에 TLS를 다시 서명하는 장비(Zscaler, 사내 프록시 등)가 있으면 그 CA를
+사이트에서 더합니다:
+
+~~~~ bash
+--set-file agentServer.extraTrustedCAs.corp-proxy=corp-proxy-root.pem
+~~~~
+
+각각 `<이름>.pem`으로 들어가고 PEM이어야 합니다 (DER `.cer`는
+`openssl x509 -inform der -in x.cer -out x.pem`). 한 조직에만 필요하면
+콘솔의 Trusted CAs가 낫습니다. aprism의 `agent-server/rootca/`에 고객사 CA를
+더하는 방식은 그 CA를 모든 사이트가 신뢰하게 되므로 이 차트는 따르지
+않습니다.
+
 
 3. 설치와 업그레이드
 --------------------
@@ -192,10 +208,7 @@ cli issue_temp_password.py admin@acme.example   # 비밀번호 로그인일 때
     `cron.database_name`이 `db.name`이어야 하며, 마이그레이션이
     `CREATE EXTENSION pg_cron`을 하므로 superuser가 필요합니다.
  -  Datadog 에이전트는 없고 추적은 꺼 두었습니다.
- -  `charts/aprism/files/rootca/`는 aprism `agent-server/rootca/`의
-    사본입니다 (agent-server의 전역 신뢰 CA). 추가는
-    `agentServer.extraTrustedCAs`, 고객사 미들박스 CA는 콘솔의 Trusted CAs가
-    낫습니다.
+
  -  Risk Detector는 `inferenceApi.extraEnv`, classifier는
     `apiServer.classifierApiUrl`로 켭니다. aprism `DEPLOYMENT.md`의 롤아웃
     순서를 따르세요.

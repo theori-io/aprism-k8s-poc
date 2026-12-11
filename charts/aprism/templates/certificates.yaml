@@ -12,9 +12,10 @@ data:
   intermediate.key: {{ required "mitmCA.key is required (--set-file mitmCA.key=intermediate.key), or set mitmCA.existingSecret" .Values.mitmCA.key | b64enc | quote }}
 ---
 {{- end }}
-# agent-server's global upstream trust store (TRUSTED_CA_DIR=/app/rootca):
-# files/rootca/, a copy of aprism's agent-server/rootca/ that the on-prem
-# bundle mounts, plus agentServer.extraTrustedCAs.
+# agent-server's global upstream trust store (TRUSTED_CA_DIR=/app/rootca), on
+# top of the image's system roots: files/rootca/, the public roots and
+# intermediates of aprism's agent-server/rootca/, plus the site's own
+# agentServer.extraTrustedCAs, each as <name>.pem (agent-server reads *.pem).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -28,6 +29,9 @@ data:
     {{- $.Files.Get $path | trim | nindent 4 }}
   {{- end }}
   {{- range $name, $pem := .Values.agentServer.extraTrustedCAs }}
-  {{ $name }}: |
+  {{- if not (contains "-----BEGIN CERTIFICATE-----" $pem) }}
+  {{- fail (printf "agentServer.extraTrustedCAs.%s must be PEM" $name) }}
+  {{- end }}
+  {{ trimSuffix ".pem" $name }}.pem: |
     {{- $pem | trim | nindent 4 }}
   {{- end }}

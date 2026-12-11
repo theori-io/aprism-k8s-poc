@@ -156,8 +156,12 @@ agentServer:
     tag: ""
   uploadFailOpen: true
   blockFileUpload: false
-  # More upstream CAs trusted for every organization, name -> PEM, besides
-  # files/rootca/. Prefer the console's per-organization Trusted CAs.
+  # The site's upstream CAs, trusted for every organization: name -> PEM,
+  # e.g. a TLS-inspecting middlebox's root between agent-server and the
+  # internet. files/rootca/ has only public roots. Pass files with
+  #   --set-file agentServer.extraTrustedCAs.<name>=<pem>
+  # Prefer the console's per-organization Trusted CAs when one organization
+  # needs it.
   extraTrustedCAs: {}
   extraEnv: []
   resources:
