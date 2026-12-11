@@ -1,0 +1,33 @@
+{{- if not .Values.mitmCA.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "aprism.mitmCASecretName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "agent-server") | nindent 4 }}
+type: Opaque
+data:
+  intermediate.pem: {{ required "mitmCA.cert is required (--set-file mitmCA.cert=intermediate.pem), or set mitmCA.existingSecret" .Values.mitmCA.cert | b64enc | quote }}
+  intermediate.key: {{ required "mitmCA.key is required (--set-file mitmCA.key=intermediate.key), or set mitmCA.existingSecret" .Values.mitmCA.key | b64enc | quote }}
+---
+{{- end }}
+# agent-server's global upstream trust store (TRUSTED_CA_DIR=/app/rootca):
+# files/rootca/, a copy of aprism's agent-server/rootca/ that the on-prem
+# bundle mounts, plus agentServer.extraTrustedCAs.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-rootca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "agent-server") | nindent 4 }}
+data:
+  {{- range $path, $_ := .Files.Glob "files/rootca/*" }}
+  {{ base $path }}: |
+    {{- $.Files.Get $path | trim | nindent 4 }}
+  {{- end }}
+  {{- range $name, $pem := .Values.agentServer.extraTrustedCAs }}
+  {{ $name }}: |
+    {{- $pem | trim | nindent 4 }}
+  {{- end }}

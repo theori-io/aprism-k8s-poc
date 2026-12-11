@@ -1,0 +1,64 @@
+{{- if .Values.identifierBasic.enabled }}
+{{- if .Values.triton.enabled }}
+{{- fail "triton.enabled and identifierBasic.enabled are both set: pick one NER backend" }}
+{{- end }}
+{{- $v := .Values.identifierBasic }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: identifier-basic
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "identifier-basic") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "identifier-basic") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identifier-basic
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "identifier-basic") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "identifier-basic") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "identifier-basic") | nindent 8 }}
+    spec:
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: identifier-basic
+          image: {{ include "aprism.image" (dict "root" $ "image" (dict "repository" $v.image.repository "tag" (required "identifierBasic.image.tag is required (aios-aprism-nl-identifier version)" $v.image.tag))) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: IDENTIFIER_PROFILE
+              value: {{ $v.profile | quote }}
+            # serve.sh defaults to the node's CPU count, not the pod's.
+            - name: WORKERS
+              value: {{ $v.workers | quote }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /v2/health/ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /v2/health/live, port: http}
+            periodSeconds: 30
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+{{- end }}

@@ -1,0 +1,20 @@
+{{- if not .Values.attachmentsVolume.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: attachments
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "attachments") | nindent 4 }}
+  annotations:
+    # Attachments outlive the release.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: {{ toJson .Values.attachmentsVolume.accessModes }}
+  {{- with .Values.attachmentsVolume.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.attachmentsVolume.size }}
+{{- end }}

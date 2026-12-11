@@ -1,0 +1,105 @@
+{{- if .Values.postgresql.enabled }}
+{{- $v := .Values.postgresql }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "postgres") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "postgres") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "postgres") | nindent 4 }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "postgres") | nindent 8 }}
+    spec:
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ include "aprism.image" (dict "root" $ "image" $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - -c
+            - shared_preload_libraries=pg_cron
+            # pg_cron installs only in this database; migration 93b0f5f7d125
+            # creates the extension.
+            - -c
+            - cron.database_name={{ .Values.db.name }}
+            - -c
+            - cron.timezone=UTC
+            # agent-server connects with sslmode=require. The image bakes a
+            # self-signed certificate.
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgresql-ssl/server.crt
+            - -c
+            - ssl_key_file=/etc/postgresql-ssl/server.key
+          env:
+            - name: POSTGRES_USER
+              value: {{ .Values.db.username | quote }}
+            {{- include "aprism.secretEnv" (dict "root" $ "key" "DB_PASSWORD" "name" "POSTGRES_PASSWORD") | nindent 12 }}
+            - name: POSTGRES_DB
+              value: {{ .Values.db.name | quote }}
+            - name: POSTGRES_INITDB_ARGS
+              value: --data-checksums
+          ports:
+            - name: postgres
+              containerPort: 5432
+          # initdb's temporary server listens on the Unix socket only, so a TCP
+          # answer means the final server is up.
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -q -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -q -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            # postgres 18 images keep PGDATA under /var/lib/postgresql/18/docker.
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $v.storage.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $v.storage.size }}
+{{- end }}

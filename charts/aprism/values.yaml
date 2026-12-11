@@ -1,0 +1,284 @@
+# Defaults for one aprism site. Put a site's own values in a file of its own
+# (see examples/site.yaml) and pass it with -f.
+#
+# One release per namespace: resources have fixed names (agent-server,
+# inference-api, ...) because the migration stores inference-api's URL in the
+# database, and agent-server calls it by that name.
+
+# Images are <image.registry>/<repository>:<tag>. A component's repository that
+# contains "/" is used as is (e.g. an nginx from another registry). A
+# component's own tag overrides image.tag.
+image:
+  registry: registry.example.com/aprism
+  # aprism commit the images were built from (build-images.sh prints it).
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+#  - name: regcred
+
+# ENVIRONMENT of the servers (and agent-server's BUILD_FOR).
+environment: onprem
+
+# Public hosts. Each defaults from domain: the console at <domain>, the others
+# at <name>.<domain>. The console image must be built with
+# BACKEND_BASE_URL=https://<api host> (build-images.sh).
+domain: aprism.example.com
+hosts:
+  console: ""
+  api: ""
+  agent: ""
+  extension: ""
+  attachments: ""
+
+ingress:
+  enabled: true
+  className: nginx
+  # TLS certificate covering every host above (kubectl create secret tls).
+  tlsSecretName: aprism-tls
+  # All hosts. Defaults are for ingress-nginx, with the on-prem haproxy's
+  # 180s timeouts.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
+  # The agent host, over the above: clients upload files through it and
+  # stream LLM responses, so bodies are unlimited and not buffered.
+  agentAnnotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+
+# Secret "aprism", made by the chart. Leave a value empty to have it generated
+# once and kept across upgrades. The Secret survives `helm uninstall`
+# (resource-policy: keep), since PostgreSQL's data keeps its password.
+# Pass real values from a separate file, not this one.
+secrets:
+  # Use a Secret you made instead. It needs DB_PASSWORD, INFERENCE_API_KEY,
+  # AGENT_SERVER_INTERNAL_API_KEY, ADMIN_API_KEY, HMAC_SECRET, and optionally
+  # MAIL_SMTP_USERNAME, MAIL_SMTP_PASSWORD, MAIL_POSTMARK_TOKEN, SENTRY_DSN,
+  # PORTAL_PSK.
+  existingSecret: ""
+  dbPassword: ""
+  # Bearer key between agent-server/api-server and inference services.
+  inferenceApiKey: ""
+  # api-server -> agent-server's internal API.
+  agentServerInternalApiKey: ""
+  adminApiKey: ""
+  hmacSecret: ""
+  mailSmtpUsername: ""
+  mailSmtpPassword: ""
+  mailPostmarkToken: ""
+  sentryDsn: ""
+  portalPsk: ""
+
+# MITM intermediate CA, as aprism-ops onprem/certs/<site>/. Either name an
+# existing Secret with intermediate.pem and intermediate.key, or pass the
+# files: --set-file mitmCA.cert=intermediate.pem --set-file mitmCA.key=intermediate.key
+mitmCA:
+  existingSecret: ""
+  cert: ""
+  key: ""
+
+db:
+  # Set when postgresql.enabled is false. agent-server, extension-server and
+  # radar connect with sslmode=require, so the server must serve TLS, and the
+  # migration creates pg_cron, so it needs cron.database_name = db.name and a
+  # superuser.
+  host: ""
+  port: 5432
+  name: aprism
+  username: aprism
+
+# PostgreSQL 18 with pg_cron and TLS (aprism's infra/sandbox/postgres).
+postgresql:
+  enabled: true
+  image:
+    repository: aprism-postgresql
+    tag: ""
+  storage:
+    size: 100Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 8Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Attachments volume: agent-server writes; api-server, inference-api and the
+# attachments server read. Pods share it across nodes, so it must be
+# ReadWriteMany (NFS, CephFS, ...).
+attachmentsVolume:
+  existingClaim: ""
+  # [ReadWriteOnce] only on a single node (local-path cannot do RWX).
+  accessModes: [ReadWriteMany]
+  size: 200Gi
+  storageClass: ""
+
+# alembic upgrade head with the api-server image: after the first install,
+# and before each upgrade (an upgrade whose migration fails is not applied).
+migration:
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+
+apiServer:
+  replicas: 1
+  image:
+    repository: aprism-api
+    tag: ""
+  # postmark (secrets.mailPostmarkToken), smtp (mailSmtp* below and
+  # secrets.mailSmtp*) or fake.
+  mail:
+    backend: smtp
+    smtpHost: ""
+    smtpPort: 587
+  classifierTaxonomy: ""
+  # Read by the migration, which registers these as inference services and
+  # contracts organizations to them (aprism DEPLOYMENT.md, "Organization
+  # modules rollout"). inferenceApiUrl defaults to the in-cluster
+  # inference-api.
+  inferenceApiUrl: ""
+  classifierApiUrl: ""
+  schedulerEnabled: true
+  extraEnv: []
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+agentServer:
+  replicas: 2
+  image:
+    repository: aprism-agent-server
+    tag: ""
+  uploadFailOpen: true
+  blockFileUpload: false
+  # More upstream CAs trusted for every organization, name -> PEM, besides
+  # files/rootca/. Prefer the console's per-organization Trusted CAs.
+  extraTrustedCAs: {}
+  extraEnv: []
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {memory: 4Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+extensionServer:
+  enabled: true
+  replicas: 1
+  image:
+    repository: aprism-extension-server
+    tag: ""
+  extraEnv: []
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+radar:
+  enabled: true
+  image:
+    repository: aprism-radar
+    tag: ""
+  extraEnv: []
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+inferenceApi:
+  enabled: true
+  # One worker per pod, so this is the worker count.
+  replicas: 4
+  image:
+    repository: aprism-inference-api
+    tag: ""
+  # Defaults to the in-cluster Triton when triton.enabled, or to
+  # identifier-basic when identifierBasic.enabled. Empty with neither: no NER,
+  # agent-server's regex identifier only.
+  tritonUrl: ""
+  # Risk Detector and the like (aprism DEPLOYMENT.md, "Risk Detector rollout"):
+  #  - {name: RISK_SAFETY_TRITON_URL, value: ...}
+  extraEnv: []
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# nl-identifier NER on Triton, built from aios-aprism-nl-identifier.
+triton:
+  enabled: true
+  replicas: 1
+  image:
+    repository: aios-aprism-identifier
+    # Versioned apart from aprism, so not image.tag.
+    tag: ""
+  # profiles/<name>.yaml in aios-aprism-nl-identifier: default, skax, ...
+  profile: default
+  gpus: 1
+  extraEnv: []
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {memory: 16Gi}
+  nodeSelector: {}
+  tolerations: []
+  #  - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+  affinity: {}
+
+# Regex-only nl_identifier on CPU (aios-aprism-nl-identifier
+# deploy_identifier_basic): Triton's HTTP contract without the model, so no
+# NAME or ORGANIZATION. For sites without a GPU; not with triton.enabled.
+identifierBasic:
+  enabled: false
+  replicas: 1
+  image:
+    repository: aios-aprism-identifier-basic
+    # Versioned apart from aprism, so not image.tag.
+    tag: ""
+  profile: default
+  workers: 2
+  extraEnv: []
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+console:
+  enabled: true
+  replicas: 2
+  image:
+    repository: aprism-console
+    tag: ""
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Serves attachment downloads. The links carry no authentication, as in the
+# on-prem bundle: keep its host on the customer's internal network only.
+attachments:
+  enabled: true
+  replicas: 1
+  image:
+    repository: docker.io/nginxinc/nginx-unprivileged
+    tag: 1.29-alpine
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 256Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

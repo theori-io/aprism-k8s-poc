@@ -1,0 +1,24 @@
+aprism {{ .Values.image.tag }} in namespace {{ .Release.Namespace }}.
+
+Console:     https://{{ include "aprism.host" (dict "root" $ "name" "console") }}
+API:         https://{{ include "aprism.host" (dict "root" $ "name" "api") }}
+Agent:       https://{{ include "aprism.host" (dict "root" $ "name" "agent") }}
+{{- if .Values.extensionServer.enabled }}
+Extension:   https://{{ include "aprism.host" (dict "root" $ "name" "extension") }}
+{{- end }}
+{{- if .Values.attachments.enabled }}
+Attachments: https://{{ include "aprism.host" (dict "root" $ "name" "attachments") }} (internal network only)
+{{- end }}
+
+Migration log:
+  kubectl -n {{ .Release.Namespace }} logs job/aprism-migrate
+{{- if .Release.IsInstall }}
+
+The first migration runs after this install; servers restart until it
+finishes. Watch it with:
+  kubectl -n {{ .Release.Namespace }} get pods -w
+{{- end }}
+{{- if not .Values.secrets.existingSecret }}
+
+Generated secrets are in Secret "aprism" (kept across upgrades and uninstall).
+{{- end }}

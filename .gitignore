@@ -1,0 +1,6 @@
+sites/*.secrets.yaml
+*.bak
+*.pem
+*.key
+# Public upstream root CAs, a copy of aprism agent-server/rootca/.
+!charts/aprism/files/rootca/*.pem

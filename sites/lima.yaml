@@ -1,0 +1,85 @@
+# lima nixos k3s (arm64). Traefik from k3s; reach it from the Mac with
+#   kubectl -n kube-system port-forward svc/traefik 443:443
+# Self-signed aprism-tls, throwaway aprism-mitm-ca.
+image:
+  registry: 535563617843.dkr.ecr.ap-northeast-2.amazonaws.com
+  tag: 4597ca112acb
+
+environment: lima
+domain: aprism.localhost
+
+ingress:
+  className: traefik
+  annotations: {}
+  agentAnnotations: {}
+
+attachmentsVolume:
+  accessModes: [ReadWriteOnce]
+  size: 1Gi
+
+postgresql:
+  image:
+    repository: local/aprism/aprism-postgresql
+    tag: mac
+  storage:
+    size: 5Gi
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+apiServer:
+  image:
+    repository: aprism-api-server-prod
+  mail:
+    backend: fake
+  # The fake mailer logs sign-in codes at debug only: offer password login.
+  extraEnv:
+    - {name: LOGIN_METHODS, value: '["email", "password"]'}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+agentServer:
+  replicas: 1
+  image:
+    repository: aprism-agent-server-prod
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+extensionServer:
+  image:
+    repository: aprism-extension-server-prod
+
+radar:
+  enabled: false
+
+inferenceApi:
+  replicas: 1
+  image:
+    # Built with sagemaker=false (tritonclient); ECR's are SageMaker builds.
+    repository: local/aprism/aprism-inference-api
+    tag: mac
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+triton:
+  enabled: false
+
+identifierBasic:
+  enabled: true
+  image:
+    repository: aios-aprism-identifier-basic-dev
+    # ECR's v1.0.0.0 is amd64 only and takes JSON tensors only. Its sources
+    # and pip freeze, plus binary tensor input and output shape [N]
+    # (aios-aprism-nl-identifier branch basic-binary-tensor-input), built
+    # for arm64 and imported into the node; not pushed.
+    tag: v1.0.0.0-arm64-bin
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+console:
+  replicas: 1
+  image:
+    repository: local/aprism/aprism-console
+    tag: mac
+
+mitmCA:
+  existingSecret: aprism-mitm-ca

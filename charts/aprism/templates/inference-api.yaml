@@ -1,0 +1,99 @@
+{{- if .Values.inferenceApi.enabled }}
+{{- $v := .Values.inferenceApi }}
+{{- $tritonUrl := $v.tritonUrl }}
+{{- if not $tritonUrl }}
+{{- if .Values.triton.enabled }}
+{{- $tritonUrl = "triton:8000" }}
+{{- else if .Values.identifierBasic.enabled }}
+{{- $tritonUrl = "identifier-basic:8080" }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "inference-api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "inference-api") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "inference-api") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "inference-api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "inference-api") | nindent 8 }}
+      annotations:
+        {{- include "aprism.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: inference-api
+          image: {{ include "aprism.image" (dict "root" $ "image" $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            # Built with --build-arg sagemaker=false for the Triton client. With
+            # no Triton the NER client stays down (Identifier AI off) and the
+            # rest (file parsing, tool risk) still serves; /health stays 200.
+            - name: USE_SAGEMAKER
+              value: "false"
+            {{- with $tritonUrl }}
+            - name: TRITON_SERVER_URL_INFERENCE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: FILE_STORAGE_PATH
+              value: /app/attachments
+            - name: WEB_CONCURRENCY
+              value: "1"
+            - name: DD_TRACE_ENABLED
+              value: "false"
+            - name: DD_PROFILING_ENABLED
+              value: "false"
+            {{- include "aprism.secretEnv" (dict "root" $ "key" "INFERENCE_API_KEY" "name" "APRISM_INFERENCE_API_KEY") | nindent 12 }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # /health answers 200 either way but waits on the NER backend's
+          # readiness check, which takes seconds when Triton is down or its
+          # name does not resolve. Liveness checks the port only, so a Triton
+          # outage does not restart this server (file parsing, tool risk).
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 15
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - name: attachments
+              mountPath: /app/attachments
+              readOnly: true
+      volumes:
+        - name: attachments
+          persistentVolumeClaim:
+            claimName: {{ include "aprism.attachmentsClaim" . }}
+            readOnly: true
+{{- end }}

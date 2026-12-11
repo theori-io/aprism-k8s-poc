@@ -1,0 +1,66 @@
+{{- $v := .Values.apiServer }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "api-server") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "api-server") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "api-server") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "api-server") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "api-server") | nindent 8 }}
+      annotations:
+        {{- include "aprism.secretChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: api-server
+          image: {{ include "aprism.image" (dict "root" $ "image" $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "aprism.apiServerEnv" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            # agent-server's attachments, read to measure each organization's
+            # storage (FILES_LOCAL_DIR).
+            - name: attachments
+              mountPath: /app/attachments
+              readOnly: true
+      volumes:
+        - name: attachments
+          persistentVolumeClaim:
+            claimName: {{ include "aprism.attachmentsClaim" . }}
+            readOnly: true

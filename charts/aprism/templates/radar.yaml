@@ -1,0 +1,42 @@
+{{- if .Values.radar.enabled }}
+{{- $v := .Values.radar }}
+# Background worker with no port; a single instance, as on ECS.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: radar
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "radar") | nindent 4 }}
+spec:
+  replicas: 1
+  # Never two at once during a rollout.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "radar") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "radar") | nindent 8 }}
+      annotations:
+        {{- include "aprism.secretChecksum" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: radar
+          image: {{ include "aprism.image" (dict "root" $ "image" $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "aprism.dbEnv" . | nindent 12 }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+{{- end }}

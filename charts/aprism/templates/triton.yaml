@@ -1,0 +1,84 @@
+{{- if .Values.triton.enabled }}
+{{- $v := .Values.triton }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: triton
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "triton") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "triton") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+    - name: grpc
+      port: 8001
+      targetPort: grpc
+    - name: metrics
+      port: 8002
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: triton
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "triton") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "triton") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "triton") | nindent 8 }}
+    spec:
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: triton
+          image: {{ include "aprism.image" (dict "root" $ "image" (dict "repository" $v.image.repository "tag" (required "triton.image.tag is required (aios-aprism-nl-identifier version)" $v.image.tag))) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: IDENTIFIER_PROFILE
+              value: {{ $v.profile | quote }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: grpc
+              containerPort: 8001
+            - name: metrics
+              containerPort: 8002
+          startupProbe:
+            httpGet: {path: /v2/health/ready, port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /v2/health/ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /v2/health/live, port: http}
+            periodSeconds: 30
+          resources:
+            {{- $resources := deepCopy $v.resources }}
+            {{- $limits := $resources.limits | default dict }}
+            {{- $_ := set $limits "nvidia.com/gpu" $v.gpus }}
+            {{- $_ := set $resources "limits" $limits }}
+            {{- toYaml $resources | nindent 12 }}
+          volumeMounts:
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+{{- end }}

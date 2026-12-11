@@ -1,0 +1,72 @@
+# Smoke test on OrbStack k8s (arm64 Mac): api and console only.
+# ingress-nginx in the cluster, self-signed aprism-tls, throwaway aprism-mitm-ca.
+image:
+  registry: 535563617843.dkr.ecr.ap-northeast-2.amazonaws.com
+  tag: 46781886f5cd
+
+environment: mac
+domain: aprism.localhost
+
+attachmentsVolume:
+  accessModes: [ReadWriteOnce]
+  size: 1Gi
+
+postgresql:
+  image:
+    repository: local/aprism/aprism-postgresql
+    tag: mac
+  storage:
+    size: 5Gi
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+apiServer:
+  image:
+    repository: aprism-api-server-beta
+  mail:
+    backend: fake
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+agentServer:
+  replicas: 1
+  image:
+    repository: aprism-agent-server-beta
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+extensionServer:
+  image:
+    repository: aprism-extension-server-beta
+
+radar:
+  enabled: false
+
+inferenceApi:
+  replicas: 1
+  image:
+    # Built with sagemaker=false (tritonclient); ECR's are SageMaker builds.
+    repository: local/aprism/aprism-inference-api
+    tag: mac
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+triton:
+  enabled: false
+
+identifierBasic:
+  enabled: true
+  image:
+    repository: aios-aprism-identifier-basic-dev
+    tag: v1.0.0.0
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+
+console:
+  replicas: 1
+  image:
+    repository: local/aprism/aprism-console
+    tag: mac
+
+mitmCA:
+  existingSecret: aprism-mitm-ca

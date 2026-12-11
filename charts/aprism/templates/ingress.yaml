@@ -1,0 +1,72 @@
+{{- if .Values.ingress.enabled }}
+{{- $agent := include "aprism.host" (dict "root" $ "name" "agent") }}
+{{- $web := list }}
+{{- if .Values.console.enabled }}
+{{- $web = append $web (dict "host" (include "aprism.host" (dict "root" $ "name" "console")) "service" "console" "port" "http") }}
+{{- end }}
+{{- $web = append $web (dict "host" (include "aprism.host" (dict "root" $ "name" "api")) "service" "api-server" "port" "http") }}
+{{- if .Values.extensionServer.enabled }}
+{{- $web = append $web (dict "host" (include "aprism.host" (dict "root" $ "name" "extension")) "service" "extension-server" "port" "http") }}
+{{- end }}
+{{- if .Values.attachments.enabled }}
+{{- $web = append $web (dict "host" (include "aprism.host" (dict "root" $ "name" "attachments")) "service" "attachments" "port" "http") }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aprism-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "agent-server") | nindent 4 }}
+  {{- with merge (deepCopy (.Values.ingress.agentAnnotations | default dict)) (.Values.ingress.annotations | default dict) }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts: [{{ $agent | quote }}]
+      secretName: {{ .Values.ingress.tlsSecretName }}
+  rules:
+    - host: {{ $agent | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-server
+                port: {name: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aprism-web
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "aprism") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts:
+        {{- range $web }}
+        - {{ .host | quote }}
+        {{- end }}
+      secretName: {{ .Values.ingress.tlsSecretName }}
+  rules:
+    {{- range $web }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .service }}
+                port: {name: {{ .port }}}
+    {{- end }}
+{{- end }}

@@ -1,0 +1,101 @@
+{{- if .Values.attachments.enabled }}
+{{- $v := .Values.attachments }}
+# Attachment downloads. api-server's links are
+#   <FILES_LOCAL_URL_PREFIX>/attachments/<key>?name=<file name>
+# (LocalFileBackend in api-server/aprism/services/file_service.py). They carry
+# no authentication: keep this host on the internal network only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: attachments-nginx
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "attachments") | nindent 4 }}
+data:
+  default.conf: |
+    server {
+        listen 8080;
+        server_tokens off;
+
+        location = /healthz {
+            access_log off;
+            default_type text/plain;
+            return 200 "ok\n";
+        }
+
+        location /attachments/ {
+            alias /data/;
+            autoindex off;
+            default_type application/octet-stream;
+            # Save under the original name the link carries.
+            add_header Content-Disposition "attachment; filename*=UTF-8''$arg_name" always;
+            add_header X-Content-Type-Options nosniff always;
+        }
+
+        location / {
+            return 404;
+        }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: attachments
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "attachments") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "attachments") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: attachments
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "attachments") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "attachments") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "attachments") | nindent 8 }}
+    spec:
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: nginx
+          image: {{ include "aprism.image" (dict "root" $ "image" $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: attachments
+              mountPath: /data
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: attachments-nginx
+        - name: attachments
+          persistentVolumeClaim:
+            claimName: {{ include "aprism.attachmentsClaim" . }}
+            readOnly: true
+{{- end }}

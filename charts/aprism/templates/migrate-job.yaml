@@ -1,0 +1,52 @@
+# alembic upgrade head with the api-server image.
+#
+#  - post-install: the database is created with the release, so the first
+#    migration runs after it. The servers restart until it finishes; do not
+#    pass --wait to the first `helm install`.
+#  - pre-upgrade: before the new servers roll out. If it fails, the upgrade
+#    stops and the running servers are left alone.
+#
+# The Job is kept until the next one so its log can be read:
+#   kubectl -n <namespace> logs job/aprism-migrate
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aprism-migrate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "aprism-migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "aprism-migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" .Values.apiServer | nindent 6 }}
+      {{- if .Values.postgresql.enabled }}
+      initContainers:
+        - name: wait-for-postgres
+          image: {{ include "aprism.image" (dict "root" $ "image" .Values.postgresql.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - until pg_isready -q -h postgres -p {{ .Values.db.port }}; do echo waiting for postgres; sleep 2; done
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "aprism.image" (dict "root" $ "image" .Values.apiServer.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Through the image's entrypoint, which builds DATABASE_URL from DB_*.
+          command: ["/app/deploy/entrypoint.sh"]
+          args: ["uv", "run", "alembic", "upgrade", "head"]
+          env:
+            {{- include "aprism.apiServerEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migration.resources | nindent 12 }}

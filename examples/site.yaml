@@ -1,0 +1,37 @@
+# One site's values. Copy to sites/<site>.yaml and pass with -f.
+# Keep real secrets out of it: put them in sites/<site>.secrets.yaml (git-ignored)
+# or leave them empty to have the chart generate them.
+image:
+  registry: registry.corp.example/aprism
+  tag: 72566947e0ab   # build-images.sh prints it
+
+environment: acme
+domain: aprism.acme.example
+
+attachmentsVolume:
+  storageClass: nfs-client
+  size: 500Gi
+
+postgresql:
+  storage:
+    storageClass: local-path
+    size: 200Gi
+
+apiServer:
+  mail:
+    backend: smtp
+    smtpHost: smtp.acme.example
+    smtpPort: 587
+  classifierTaxonomy: general
+
+triton:
+  image:
+    tag: v3.0.4.0
+  profile: default
+  nodeSelector:
+    nvidia.com/gpu.present: "true"
+  tolerations:
+    - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+
+mitmCA:
+  existingSecret: aprism-mitm-ca

@@ -1,0 +1,115 @@
+{{- $v := .Values.agentServer }}
+# The clients' proxy endpoint (8579, public) and the internal API (8580,
+# api-server only).
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "agent-server") | nindent 4 }}
+spec:
+  selector:
+    {{- include "aprism.selectorLabels" (dict "root" $ "name" "agent-server") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8579
+      targetPort: http
+    - name: internal
+      port: 8580
+      targetPort: internal
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aprism.labels" (dict "root" $ "name" "agent-server") | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "aprism.selectorLabels" (dict "root" $ "name" "agent-server") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aprism.labels" (dict "root" $ "name" "agent-server") | nindent 8 }}
+      annotations:
+        {{- include "aprism.secretChecksum" . | nindent 8 }}
+        checksum/certificates: {{ include (print $.Template.BasePath "/certificates.yaml") . | sha256sum }}
+    spec:
+      terminationGracePeriodSeconds: 60
+      {{- include "aprism.imagePullSecrets" . | nindent 6 }}
+      {{- include "aprism.scheduling" $v | nindent 6 }}
+      containers:
+        - name: agent-server
+          image: {{ include "aprism.image" (dict "root" $ "image" $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "aprism.dbEnv" . | nindent 12 }}
+            - name: ENVIRONMENT
+              value: {{ .Values.environment | quote }}
+            - name: BUILD_FOR
+              value: {{ .Values.environment | quote }}
+            - name: ENABLE_JSON_LOGGER
+              value: "true"
+            - name: INTERMEDIATE_CA_CERT_PATH
+              value: /etc/aprism/intermediate.pem
+            - name: INTERMEDIATE_CA_KEY_PATH
+              value: /etc/aprism/intermediate.key
+            - name: ENABLE_FILESYSTEM_STORAGE
+              value: "true"
+            - name: ATTACHMENT_STORAGE_DIR
+              value: /app/attachments
+            - name: ENABLE_UPLOAD_FAIL_OPEN
+              value: {{ $v.uploadFailOpen | quote }}
+            - name: BLOCK_FILE_UPLOAD
+              value: {{ $v.blockFileUpload | quote }}
+            - name: TRUSTED_CA_DIR
+              value: /app/rootca
+            - name: DD_TRACE_ENABLED
+              value: "false"
+            - name: DD_PROFILING_ENABLED
+              value: "false"
+            {{- include "aprism.secretEnv" (dict "root" $ "key" "INFERENCE_API_KEY") | nindent 12 }}
+            # Must contain api-server's AGENT_SERVER_INTERNAL_API_KEY.
+            {{- include "aprism.secretEnv" (dict "root" $ "key" "AGENT_SERVER_INTERNAL_API_KEY" "name" "INTERNAL_API_KEYS") | nindent 12 }}
+            {{- include "aprism.secretEnv" (dict "root" $ "key" "SENTRY_DSN" "optional" true) | nindent 12 }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8579
+            - name: internal
+              containerPort: 8580
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - name: mitm-ca
+              mountPath: /etc/aprism
+              readOnly: true
+            - name: rootca
+              mountPath: /app/rootca
+              readOnly: true
+            - name: attachments
+              mountPath: /app/attachments
+      volumes:
+        - name: mitm-ca
+          secret:
+            secretName: {{ include "aprism.mitmCASecretName" . }}
+            defaultMode: 0400
+        - name: rootca
+          configMap:
+            name: agent-rootca
+        - name: attachments
+          persistentVolumeClaim:
+            claimName: {{ include "aprism.attachmentsClaim" . }}
