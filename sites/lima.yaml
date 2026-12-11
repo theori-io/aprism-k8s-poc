@@ -1,12 +1,19 @@
 # lima nixos k3s (arm64). Traefik from k3s; reach it from the Mac with
 #   kubectl -n kube-system port-forward svc/traefik 443:443
-# Self-signed aprism-tls, throwaway aprism-mitm-ca.
+# Self-signed aprism-tls. e2edevice runs pass its upstream CA with
+#   --set-file agentServer.extraTrustedCAs.e2edevice-upstream=<ca.pem>
 image:
   registry: 535563617843.dkr.ecr.ap-northeast-2.amazonaws.com
   tag: 4597ca112acb
 
 environment: lima
 domain: aprism.localhost
+
+# kubectl create secret generic aprism-mitm-ca \
+#   --from-file=intermediate.pem --from-file=intermediate.key
+# (aprism certgen/, whose root the Mac trusts)
+mitmCA:
+  existingSecret: aprism-mitm-ca
 
 ingress:
   className: traefik
